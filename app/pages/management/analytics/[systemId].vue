@@ -1,14 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import AnalyticsPeriodPicker from "~/components/management/AnalyticsPeriodPicker.vue";
+import {
+  bucketLabel,
+  bucketTitle,
+  describeRange,
+  formatChange,
+  previousLabel,
+  type AnalyticsRange,
+} from "~/composables/useAnalyticsPeriod";
 
 definePageMeta({ middleware: "management-auth" });
 
 type SystemId = "landing" | "lms-owner" | "crm" | "nutritrack" | "lensa";
-type RangeDays = 1 | 7 | 30;
+type Totals = { pageViews: number; uniqueVisitors: number; sessions: number };
 
 type AnalyticsResponse = {
   system: { id: SystemId; name: string };
-  rangeDays: number;
+  range: AnalyticsRange;
   generatedAt: string;
   summary: {
     pageViews: number;
@@ -21,8 +30,11 @@ type AnalyticsResponse = {
     averageSessionSeconds: number;
     lastEventAt: string | null;
   };
-  daily: Array<{
-    date: string;
+  previous: Totals;
+  change: Record<keyof Totals, number | null>;
+  buckets: Array<{
+    start: string;
+    future: boolean;
     pageViews: number;
     uniqueVisitors: number;
     sessions: number;
@@ -86,7 +98,7 @@ const themes: Record<SystemId, { accent: string; soft: string; label: string }> 
   lensa: { accent: "#f17656", soft: "241, 118, 86", label: "Sebingkai" },
 };
 const theme = computed(() => themes[systemId.value]);
-const rangeDays = ref<RangeDays>(7);
+const { period, offset, query, quickLabel } = useAnalyticsPeriod();
 const isTabVisible = ref(true);
 const endpoint = computed(() => `/api/management/analytics/${systemId.value}`);
 
@@ -94,7 +106,7 @@ const { data, error, status, refresh } = useFetch<AnalyticsResponse>(endpoint, {
   cache: "no-store",
   lazy: true,
   server: false,
-  query: computed(() => ({ days: rangeDays.value })),
+  query,
 });
 
 const numberFormatter = new Intl.NumberFormat("en-MY", { notation: "compact" });
@@ -106,14 +118,20 @@ const dateTimeFormatter = new Intl.DateTimeFormat("en-MY", {
   second: "2-digit",
   timeZone: "Asia/Kuala_Lumpur",
 });
-const dayFormatter = new Intl.DateTimeFormat("en-MY", {
-  day: "numeric",
-  month: "short",
-  timeZone: "Asia/Kuala_Lumpur",
-});
+const range = computed(() => data.value?.range);
+const activeLabel = computed(() => quickLabel(period.value, offset.value));
+const reportDateRange = computed(() => describeRange(range.value));
+const comparedWith = computed(() => previousLabel(range.value));
+const compactChart = computed(() => (data.value?.buckets.length ?? 0) > 10);
+
+function changeTone(change: number | null | undefined) {
+  if (change === null || (change ?? 0) > 0) return "up";
+  if ((change ?? 0) < 0) return "down";
+  return "flat";
+}
 
 const summary = computed(() => data.value?.summary);
-const maximumViews = computed(() => Math.max(...(data.value?.daily.map((day) => day.pageViews) ?? []), 1));
+const maximumViews = computed(() => Math.max(...(data.value?.buckets.map((bucket) => bucket.pageViews) ?? []), 1));
 const maximumDimension = (items: Array<{ events: number }>) => Math.max(...items.map((item) => item.events), 1);
 
 function barHeight(value: number) {
@@ -174,7 +192,7 @@ useSeoMeta({
     <div class="mgmt-glow" aria-hidden="true" />
     <header class="mgmt-topbar">
       <div class="container mgmt-topbar-inner">
-        <NuxtLink to="/management" class="mgmt-pill-button back-link"><span aria-hidden="true">←</span> Management</NuxtLink>
+        <NuxtLink :to="{ path: '/management', query }" class="mgmt-pill-button back-link"><span aria-hidden="true">←</span> Management</NuxtLink>
         <div class="live-status">
           <i :class="{ active: isTabVisible }" />
           {{ isTabVisible ? "Live · refreshes every 30s" : "Paused while hidden" }}
@@ -190,25 +208,22 @@ useSeoMeta({
           <p class="mgmt-enter" style="--i: 2">Understand traffic, page openings, clicks and anonymous user journeys.</p>
         </div>
         <div class="hero-actions mgmt-enter" style="--i: 3">
-          <div class="range-switcher" role="group" aria-label="Reporting period">
-            <button
-              v-for="option in ([1, 7, 30] as RangeDays[])"
-              :key="option"
-              type="button"
-              :class="{ active: rangeDays === option }"
-              @click="rangeDays = option"
-            >
-              {{ option === 1 ? "Today" : `${option} days` }}
-            </button>
-          </div>
           <button class="refresh-button" type="button" :disabled="status === 'pending'" @click="refresh()">
             {{ status === "pending" ? "Updating…" : "Refresh" }}
           </button>
         </div>
       </section>
 
+      <div class="period-bar mgmt-enter" style="--i: 4">
+        <div class="period-current">
+          <strong>{{ activeLabel }}</strong>
+          <span>{{ reportDateRange }}</span>
+        </div>
+        <AnalyticsPeriodPicker />
+      </div>
+
       <div class="freshness">
-        <span v-if="data">Updated {{ dateTimeFormatter.format(new Date(data.generatedAt)) }}</span>
+        <span v-if="data">Updated {{ dateTimeFormatter.format(new Date(data.generatedAt)) }} · compared with {{ comparedWith }}</span>
         <span>Anonymous, privacy-safe analytics</span>
       </div>
 
@@ -218,9 +233,9 @@ useSeoMeta({
 
       <template v-if="summary">
         <section class="kpi-grid" aria-label="Traffic summary">
-          <article class="mgmt-card mgmt-enter" style="--i: 0" data-spotlight><span>Page views</span><strong>{{ numberFormatter.format(summary.pageViews) }}</strong></article>
-          <article class="mgmt-card mgmt-enter" style="--i: 1" data-spotlight><span>Unique visitors</span><strong>{{ numberFormatter.format(summary.uniqueVisitors) }}</strong></article>
-          <article class="mgmt-card mgmt-enter" style="--i: 2" data-spotlight><span>Sessions</span><strong>{{ numberFormatter.format(summary.sessions) }}</strong></article>
+          <article class="mgmt-card mgmt-enter" style="--i: 0" data-spotlight><span>Page views</span><strong>{{ numberFormatter.format(summary.pageViews) }}</strong><em v-if="formatChange(data?.change.pageViews)" class="change" :class="`change--${changeTone(data?.change.pageViews)}`">{{ formatChange(data?.change.pageViews) }} <small>vs {{ numberFormatter.format(data?.previous.pageViews ?? 0) }} {{ comparedWith }}</small></em></article>
+          <article class="mgmt-card mgmt-enter" style="--i: 1" data-spotlight><span>Unique visitors</span><strong>{{ numberFormatter.format(summary.uniqueVisitors) }}</strong><em v-if="formatChange(data?.change.uniqueVisitors)" class="change" :class="`change--${changeTone(data?.change.uniqueVisitors)}`">{{ formatChange(data?.change.uniqueVisitors) }} <small>vs {{ numberFormatter.format(data?.previous.uniqueVisitors ?? 0) }} {{ comparedWith }}</small></em></article>
+          <article class="mgmt-card mgmt-enter" style="--i: 2" data-spotlight><span>Sessions</span><strong>{{ numberFormatter.format(summary.sessions) }}</strong><em v-if="formatChange(data?.change.sessions)" class="change" :class="`change--${changeTone(data?.change.sessions)}`">{{ formatChange(data?.change.sessions) }} <small>vs {{ numberFormatter.format(data?.previous.sessions ?? 0) }} {{ comparedWith }}</small></em></article>
           <article class="mgmt-card mgmt-enter" style="--i: 3" data-spotlight><span>New visitors</span><strong>{{ numberFormatter.format(summary.newVisitors) }}</strong></article>
           <article class="mgmt-card mgmt-enter" style="--i: 4" data-spotlight><span>Returning visitors</span><strong>{{ numberFormatter.format(summary.returningVisitors) }}</strong></article>
           <article class="mgmt-card mgmt-enter" style="--i: 5" data-spotlight><span>Returning rate</span><strong>{{ summary.returningRate.toFixed(1) }}%</strong></article>
@@ -231,13 +246,19 @@ useSeoMeta({
         <section class="panel trend-panel mgmt-enter" style="--i: 4">
           <div class="panel-heading">
             <div><p class="panel-kicker">Traffic trend</p><h2>Views and actions</h2></div>
-            <span>Selected {{ rangeDays === 1 ? "day" : `${rangeDays} days` }}</span>
+            <span>{{ range?.bucket === "hour" ? "By hour" : "By day" }} · {{ reportDateRange }}</span>
           </div>
-          <div class="trend-chart" :style="{ '--days': data?.daily.length ?? 1 }">
-            <div v-for="(day, dayIndex) in data?.daily" :key="day.date" class="trend-column">
-              <span>{{ day.pageViews }}</span>
-              <div class="trend-track"><i class="mgmt-bar" :style="{ height: barHeight(day.pageViews), '--i': dayIndex }" /></div>
-              <small>{{ dayFormatter.format(new Date(`${day.date}T12:00:00+08:00`)) }}</small>
+          <div class="trend-chart" :class="{ compact: compactChart }" :style="{ '--days': data?.buckets.length ?? 1 }">
+            <div
+              v-for="(bucket, bucketIndex) in data?.buckets"
+              :key="bucket.start"
+              class="trend-column"
+              :class="{ future: bucket.future }"
+              :title="bucketTitle(bucket, range)"
+            >
+              <span>{{ bucket.future ? "" : bucket.pageViews }}</span>
+              <div class="trend-track"><i class="mgmt-bar" :style="{ height: barHeight(bucket.pageViews), '--i': bucketIndex }" /></div>
+              <small>{{ bucketLabel(bucket, range, compactChart) }}</small>
             </div>
           </div>
         </section>
@@ -431,6 +452,25 @@ h1 { font-family: "Manrope",sans-serif; font-size: clamp(42px,6vw,72px); font-we
 .journey-list summary::after { content: "+"; color: var(--accent); font-size: 16px; line-height: 1; transition: transform .3s var(--motion-ease); }
 .journey-list details[open] summary::after { transform: rotate(45deg); }
 .journey-list summary > span { flex: 1; min-width: 0; }
+/* Period selection and comparisons */
+.period-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 30px; padding: 14px 14px 14px 20px; border: 1px solid rgba(255,255,255,.085); border-radius: 18px; background: linear-gradient(145deg,rgba(15,23,42,.7),rgba(5,8,15,.85)); }
+.period-current strong { display: block; font-family: "Manrope",sans-serif; font-size: 20px; }
+.period-current span { color: #94a3b8; font-size: 13px; }
+.kpi-grid .change { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 6px; font-size: 12px; font-style: normal; font-weight: 800; }
+.kpi-grid .change small { color: #64748b; font-size: 11px; font-weight: 600; }
+.change--up { color: #6ee7b7; }
+.change--down { color: #fca5a5; }
+.change--flat { color: #94a3b8; }
+.trend-chart { grid-template-columns: repeat(var(--days),minmax(0,1fr)); overflow: visible; }
+.trend-column { min-width: 0; }
+.trend-chart.compact { gap: 4px; }
+.trend-chart.compact .trend-column > span { visibility: hidden; }
+.trend-chart.compact .trend-column:hover > span { visibility: visible; color: #fff; }
+/* Labels may be wider than a thin bar; let them spill over without widening the bar itself. */
+.trend-column { grid-template-columns: minmax(0,1fr); }
+.trend-column small,.trend-column > span { justify-self: center; white-space: nowrap; overflow: visible; }
+.trend-column.future .trend-track { background: repeating-linear-gradient(135deg,rgba(255,255,255,.03) 0 4px,transparent 4px 8px); }
+.trend-column.future .trend-track i { display: none; }
 .loading-state { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; padding: 0; border: 0; }
 .loading-state .mgmt-skeleton { height: 118px; }
 @media (max-width: 1000px) { .loading-state { grid-template-columns: repeat(2,minmax(0,1fr)); } }

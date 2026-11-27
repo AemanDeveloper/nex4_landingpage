@@ -1,8 +1,22 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted } from "vue";
+import AnalyticsPeriodPicker from "~/components/management/AnalyticsPeriodPicker.vue";
+import {
+  bucketLabel,
+  bucketTitle,
+  describeRange,
+  formatChange,
+  previousLabel,
+  type AnalyticsBucket,
+  type AnalyticsRange,
+} from "~/composables/useAnalyticsPeriod";
 
-type DailyTraffic = {
-  date: string;
+type TrafficBucket = AnalyticsBucket & {
+  uniqueVisitors: number;
+  sessions: number;
+};
+
+type Totals = {
   pageViews: number;
   uniqueVisitors: number;
   sessions: number;
@@ -13,17 +27,15 @@ type TrafficSystem = {
   name: string;
   connected: boolean;
   lastEventAt: string | null;
-  totals: {
-    pageViews: number;
-    uniqueVisitors: number;
-    sessions: number;
-  };
+  totals: Totals;
+  previousTotals: Totals;
+  change: Record<keyof Totals, number | null>;
   visitorBreakdown: {
     newVisitors: number;
     returningVisitors: number;
     returningRate: number;
   };
-  daily: DailyTraffic[];
+  buckets: TrafficBucket[];
 };
 
 type InteractionMetric = {
@@ -39,7 +51,7 @@ type DimensionMetric = {
 };
 
 type AnalyticsResponse = {
-  rangeDays: number;
+  range: AnalyticsRange;
   generatedAt: string;
   systems: TrafficSystem[];
   landing: {
@@ -53,15 +65,7 @@ type AnalyticsResponse = {
   };
 };
 
-type RangeDays = 1 | 7 | 30;
-
-const rangeOptions: { days: RangeDays; label: string; description: string }[] = [
-  { days: 1, label: "Today", description: "Daily" },
-  { days: 7, label: "Last 7 days", description: "Weekly" },
-  { days: 30, label: "Last 30 days", description: "Monthly" },
-];
-
-const selectedRange = ref<RangeDays>(7);
+const { period, offset, query, quickLabel } = useAnalyticsPeriod();
 
 const { data, error, status, refresh } = useFetch<AnalyticsResponse>(
   "/api/management/analytics",
@@ -69,29 +73,15 @@ const { data, error, status, refresh } = useFetch<AnalyticsResponse>(
     cache: "no-store",
     lazy: true,
     server: false,
-    query: computed(() => ({ days: selectedRange.value })),
+    query,
   },
 );
 
 const systems = computed(() => data.value?.systems ?? []);
 const landing = computed(() => data.value?.landing);
 const lms = computed(() => data.value?.lms);
+const range = computed(() => data.value?.range);
 const numberFormatter = new Intl.NumberFormat("en-MY", { notation: "compact" });
-const dayFormatter = new Intl.DateTimeFormat("en-MY", {
-  weekday: "short",
-  timeZone: "Asia/Kuala_Lumpur",
-});
-const shortDateFormatter = new Intl.DateTimeFormat("en-MY", {
-  day: "numeric",
-  month: "short",
-  timeZone: "Asia/Kuala_Lumpur",
-});
-const fullDateFormatter = new Intl.DateTimeFormat("en-MY", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "Asia/Kuala_Lumpur",
-});
 const updatedFormatter = new Intl.DateTimeFormat("en-MY", {
   day: "numeric",
   month: "short",
@@ -100,27 +90,27 @@ const updatedFormatter = new Intl.DateTimeFormat("en-MY", {
   timeZone: "Asia/Kuala_Lumpur",
 });
 
-const activeRange = computed(
-  () => rangeOptions.find((option) => option.days === selectedRange.value)!,
-);
-const reportDateRange = computed(() => {
-  const days = systems.value[0]?.daily ?? [];
-  if (!days.length) return "Loading reporting dates…";
-
-  const start = new Date(`${days[0].date}T12:00:00+08:00`);
-  const end = new Date(`${days.at(-1)!.date}T12:00:00+08:00`);
-  if (days.length === 1) return fullDateFormatter.format(end);
-  return `${shortDateFormatter.format(start)} – ${fullDateFormatter.format(end)}`;
-});
+// e.g. "Yesterday", "Last week", "This month".
+const activeLabel = computed(() => quickLabel(period.value, offset.value));
+const reportDateRange = computed(() => describeRange(range.value));
+const comparedWith = computed(() => previousLabel(range.value));
 const lastUpdated = computed(() =>
   data.value?.generatedAt
     ? `Updated ${updatedFormatter.format(new Date(data.value.generatedAt))}`
     : "",
 );
+// Long charts (24 hours, 30 days) hide the per-bar numbers and thin out the axis labels.
+const compactChart = computed(() => (systems.value[0]?.buckets.length ?? 0) > 10);
 
 function barHeight(system: TrafficSystem, value: number) {
-  const maximum = Math.max(...system.daily.map((day) => day.pageViews), 1);
+  const maximum = Math.max(...system.buckets.map((bucket) => bucket.pageViews), 1);
   return `${Math.max((value / maximum) * 100, value > 0 ? 8 : 2)}%`;
+}
+
+function changeTone(change: number | null | undefined) {
+  if (change === null || (change ?? 0) > 0) return "up";
+  if ((change ?? 0) < 0) return "down";
+  return "flat";
 }
 
 // Brand colour for each tracked project, as "r, g, b".
@@ -135,13 +125,6 @@ const accents: Record<TrafficSystem["id"], string> = {
 // Share of the largest value in a list, used for the bars drawn behind each row.
 function share(value: number, values: number[]) {
   return `${(value / Math.max(...values, 1)) * 100}%`;
-}
-
-function formatDay(value: string) {
-  const date = new Date(`${value}T12:00:00+08:00`);
-  if (selectedRange.value === 1) return "Today";
-  if (selectedRange.value === 7) return dayFormatter.format(date);
-  return shortDateFormatter.format(date);
 }
 
 function formatLabel(value: string) {
@@ -173,24 +156,12 @@ onBeforeUnmount(() => clearInterval(refreshTimer));
         <p class="traffic-eyebrow">Traffic analytics</p>
         <h2 id="traffic-title">Traffic overview</h2>
       </div>
-      <div class="range-switcher" role="group" aria-label="Analytics reporting period">
-        <button
-          v-for="option in rangeOptions"
-          :key="option.days"
-          type="button"
-          :class="{ active: selectedRange === option.days }"
-          :aria-pressed="selectedRange === option.days"
-          @click="selectedRange = option.days"
-        >
-          <span>{{ option.label }}</span>
-          <small>{{ option.description }}</small>
-        </button>
-      </div>
+      <AnalyticsPeriodPicker />
     </div>
 
     <div class="report-context">
       <div>
-        <strong>{{ activeRange.label }}</strong>
+        <strong>{{ activeLabel }}</strong>
         <span>{{ reportDateRange }}</span>
       </div>
       <span>{{ lastUpdated }} · Anonymous aggregate data only</span>
@@ -209,7 +180,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer));
               <i />
               {{ system.connected ? "Connected" : "Awaiting connection" }}
             </span>
-            <NuxtLink :to="`/management/analytics/${system.id}`" class="details-link">
+            <NuxtLink :to="{ path: `/management/analytics/${system.id}`, query }" class="details-link">
               View details →
             </NuxtLink>
           </div>
@@ -218,15 +189,39 @@ onBeforeUnmount(() => clearInterval(refreshTimer));
         <dl class="traffic-totals">
           <div>
             <dt>Page views <small>Total page loads</small></dt>
-            <dd>{{ numberFormatter.format(system.totals.pageViews) }}</dd>
+            <dd>
+              {{ numberFormatter.format(system.totals.pageViews) }}
+              <span
+                v-if="formatChange(system.change.pageViews)"
+                class="change"
+                :class="`change--${changeTone(system.change.pageViews)}`"
+                :title="`${numberFormatter.format(system.previousTotals.pageViews)} ${comparedWith}`"
+              >{{ formatChange(system.change.pageViews) }}</span>
+            </dd>
           </div>
           <div>
             <dt>Unique visitors <small>Estimated individual browsers</small></dt>
-            <dd>{{ numberFormatter.format(system.totals.uniqueVisitors) }}</dd>
+            <dd>
+              {{ numberFormatter.format(system.totals.uniqueVisitors) }}
+              <span
+                v-if="formatChange(system.change.uniqueVisitors)"
+                class="change"
+                :class="`change--${changeTone(system.change.uniqueVisitors)}`"
+                :title="`${numberFormatter.format(system.previousTotals.uniqueVisitors)} ${comparedWith}`"
+              >{{ formatChange(system.change.uniqueVisitors) }}</span>
+            </dd>
           </div>
           <div>
             <dt>Sessions <small>Separate browsing visits</small></dt>
-            <dd>{{ numberFormatter.format(system.totals.sessions) }}</dd>
+            <dd>
+              {{ numberFormatter.format(system.totals.sessions) }}
+              <span
+                v-if="formatChange(system.change.sessions)"
+                class="change"
+                :class="`change--${changeTone(system.change.sessions)}`"
+                :title="`${numberFormatter.format(system.previousTotals.sessions)} ${comparedWith}`"
+              >{{ formatChange(system.change.sessions) }}</span>
+            </dd>
           </div>
         </dl>
 
@@ -256,16 +251,22 @@ onBeforeUnmount(() => clearInterval(refreshTimer));
 
         <div
           class="traffic-chart"
-          :class="{ 'single-day': system.daily.length === 1 }"
-          :style="{ '--chart-days': system.daily.length }"
-          :aria-label="`Daily page views for ${activeRange.label.toLowerCase()}`"
+          :class="{ compact: compactChart }"
+          :style="{ '--chart-days': system.buckets.length }"
+          :aria-label="`${range?.bucket === 'hour' ? 'Hourly' : 'Daily'} page views for ${activeLabel.toLowerCase()}`"
         >
-          <div v-for="(day, dayIndex) in system.daily" :key="day.date" class="bar-column">
-            <span class="bar-value">{{ day.pageViews }}</span>
+          <div
+            v-for="(bucket, bucketIndex) in system.buckets"
+            :key="bucket.start"
+            class="bar-column"
+            :class="{ future: bucket.future }"
+            :title="bucketTitle(bucket, range)"
+          >
+            <span class="bar-value">{{ bucket.future ? "" : bucket.pageViews }}</span>
             <div class="bar-track">
-              <i class="mgmt-bar" :style="{ height: barHeight(system, day.pageViews), '--i': dayIndex }" />
+              <i class="mgmt-bar" :style="{ height: barHeight(system, bucket.pageViews), '--i': bucketIndex }" />
             </div>
-            <span class="bar-day">{{ formatDay(day.date) }}</span>
+            <span class="bar-day">{{ bucketLabel(bucket, range, compactChart) }}</span>
           </div>
         </div>
       </article>
@@ -277,7 +278,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer));
           <p class="traffic-eyebrow">NEX4 landing engagement</p>
           <h3>Sections, actions and audience</h3>
         </div>
-        <span>Counts reflect {{ activeRange.label.toLowerCase() }}</span>
+        <span>Counts reflect {{ activeLabel.toLowerCase() }} · {{ reportDateRange }}</span>
       </div>
 
       <div class="detail-grid">
@@ -671,4 +672,21 @@ onBeforeUnmount(() => clearInterval(refreshTimer));
 .traffic-card .visitor-breakdown dd { color: rgb(var(--mgmt-accent-rgb)); }
 .traffic-card .visitor-breakdown { border-color: rgba(var(--mgmt-accent-rgb), 0.2); background: rgba(var(--mgmt-accent-rgb), 0.04); }
 .traffic-card .mix-bar i { background: rgb(var(--mgmt-accent-rgb)); }
+/* --- period picker, comparisons and long charts --- */
+.traffic-heading { align-items: flex-end; flex-wrap: wrap; }
+.traffic-totals dd { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.change { padding: 2px 7px; border-radius: 999px; font-family: "DM Sans", sans-serif; font-size: 11px; font-weight: 750; letter-spacing: 0; cursor: help; }
+.change--up { background: rgba(52, 211, 153, 0.12); color: #6ee7b7; }
+.change--down { background: rgba(248, 113, 113, 0.12); color: #fca5a5; }
+.change--flat { background: rgba(255, 255, 255, 0.06); color: var(--nex4-text-muted); }
+.traffic-chart { grid-template-columns: repeat(var(--chart-days), minmax(0, 1fr)); overflow: visible; }
+.traffic-chart.compact { gap: 3px; }
+.traffic-chart.compact .bar-value { visibility: hidden; }
+.traffic-chart.compact .bar-column:hover .bar-value { visibility: visible; overflow: visible; color: var(--nex4-text); }
+/* Labels may be wider than a thin bar; let them spill over without widening the bar itself. */
+.bar-column { grid-template-columns: minmax(0, 1fr); }
+.bar-day,
+.bar-value { justify-self: center; white-space: nowrap; overflow: visible; }
+.bar-column.future .bar-track { background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0 4px, transparent 4px 8px); }
+.bar-column.future .bar-track i { display: none; }
 </style>

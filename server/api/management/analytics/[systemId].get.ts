@@ -11,8 +11,15 @@ type SummaryRow = {
   last_event_at: string | null;
 };
 
-type DailyRow = {
-  day: string;
+type PreviousRow = {
+  page_views: number;
+  unique_visitors: number;
+  sessions: number;
+};
+
+type BucketRow = {
+  bucket: string;
+  future: boolean;
   page_views: number;
   unique_visitors: number;
   sessions: number;
@@ -75,20 +82,19 @@ export default defineEventHandler(async (event) => {
   }
 
   const systemId = rawSystemId as SystemId;
-  const requestedRange = Number(getQuery(event).days);
-  const rangeDays = [1, 7, 30].includes(requestedRange) ? requestedRange : 7;
-  const rangeOffset = rangeDays - 1;
+  const range = resolveAnalyticsRange(event);
 
-  const [summaryRows, dailyRows, pageRows, actionRows, deviceRows, sourceRows, recentRows, journeyRows] =
-    await runManagementQuery(event, (sql) => Promise.all([
+  const [summaryRows, previousRows, bucketRows, pageRows, actionRows, deviceRows, sourceRows, recentRows, journeyRows] =
+    await runManagementQuery(event, (sql) => {
+      // Period bounds as instants: local midnight in Malaysia at the start and (exclusive) end.
+      const startsAt = sql`(${range.start}::date::timestamp at time zone 'Asia/Kuala_Lumpur')`;
+      const endsAt = sql`(${range.end}::date::timestamp at time zone 'Asia/Kuala_Lumpur')`;
+      const previousStartsAt = sql`(${range.previousStart}::date::timestamp at time zone 'Asia/Kuala_Lumpur')`;
+
+      return Promise.all([
       sql<SummaryRow[]>`
         with range_start as (
-          select (
-            (
-              (now() at time zone 'Asia/Kuala_Lumpur')::date
-              - ${rangeOffset} * interval '1 day'
-            )::timestamp at time zone 'Asia/Kuala_Lumpur'
-          ) as starts_at
+          select ${startsAt} as starts_at
         ),
         range_events as (
           select traffic.*
@@ -97,6 +103,7 @@ export default defineEventHandler(async (event) => {
           where traffic.system_id = ${systemId}
             and (${systemId} <> 'lms-owner' or traffic.source = 'lms-user')
             and traffic.occurred_at >= range_start.starts_at
+            and traffic.occurred_at < ${endsAt}
         ),
         range_visitors as (
           select distinct visitor_hash from range_events where event_type = 'page_view'
@@ -136,28 +143,40 @@ export default defineEventHandler(async (event) => {
           coalesce((select avg(duration_seconds) from session_stats), 0)::float as average_session_seconds,
           (select max(occurred_at)::text from range_events) as last_event_at
       `,
-      sql<DailyRow[]>`
-        with days as (
+      sql<PreviousRow[]>`
+        select
+          count(*) filter (where event_type = 'page_view')::int as page_views,
+          count(distinct visitor_hash) filter (where event_type = 'page_view')::int as unique_visitors,
+          count(distinct session_hash)::int as sessions
+        from management.traffic_events
+        where system_id = ${systemId}
+          and (${systemId} <> 'lms-owner' or source = 'lms-user')
+          and occurred_at >= ${previousStartsAt}
+          and occurred_at < ${startsAt}
+      `,
+      sql<BucketRow[]>`
+        with buckets as (
           select generate_series(
-            (now() at time zone 'Asia/Kuala_Lumpur')::date - ${rangeOffset} * interval '1 day',
-            (now() at time zone 'Asia/Kuala_Lumpur')::date,
-            interval '1 day'
-          )::date as day
+            ${range.start}::date::timestamp,
+            ${range.end}::date::timestamp - ${range.step}::interval,
+            ${range.step}::interval
+          ) as bucket_local
         )
         select
-          days.day::text as day,
+          to_char(buckets.bucket_local, 'YYYY-MM-DD"T"HH24:MI') as bucket,
+          buckets.bucket_local > (now() at time zone 'Asia/Kuala_Lumpur') as future,
           count(traffic.id) filter (where traffic.event_type = 'page_view')::int as page_views,
           count(distinct traffic.visitor_hash) filter (where traffic.event_type = 'page_view')::int as unique_visitors,
           count(distinct traffic.session_hash)::int as sessions,
           count(traffic.id) filter (where traffic.event_type <> 'page_view')::int as actions
-        from days
+        from buckets
         left join management.traffic_events traffic
           on traffic.system_id = ${systemId}
           and (${systemId} <> 'lms-owner' or traffic.source = 'lms-user')
-          and traffic.occurred_at >= (days.day::timestamp at time zone 'Asia/Kuala_Lumpur')
-          and traffic.occurred_at < ((days.day + 1)::timestamp at time zone 'Asia/Kuala_Lumpur')
-        group by days.day
-        order by days.day
+          and traffic.occurred_at >= (buckets.bucket_local at time zone 'Asia/Kuala_Lumpur')
+          and traffic.occurred_at < ((buckets.bucket_local + ${range.step}::interval) at time zone 'Asia/Kuala_Lumpur')
+        group by buckets.bucket_local
+        order by buckets.bucket_local
       `,
       sql<PageRow[]>`
         with page_events as (
@@ -172,12 +191,8 @@ export default defineEventHandler(async (event) => {
           where system_id = ${systemId}
             and (${systemId} <> 'lms-owner' or source = 'lms-user')
             and event_type = 'page_view'
-            and occurred_at >= (
-              (
-                (now() at time zone 'Asia/Kuala_Lumpur')::date
-                - ${rangeOffset} * interval '1 day'
-              )::timestamp at time zone 'Asia/Kuala_Lumpur'
-            )
+            and occurred_at >= ${startsAt}
+          and occurred_at < ${endsAt}
         )
         select
           path,
@@ -201,12 +216,8 @@ export default defineEventHandler(async (event) => {
         where system_id = ${systemId}
           and (${systemId} <> 'lms-owner' or source = 'lms-user')
           and event_type in ('button_click', 'section_view')
-          and occurred_at >= (
-            (
-              (now() at time zone 'Asia/Kuala_Lumpur')::date
-              - ${rangeOffset} * interval '1 day'
-            )::timestamp at time zone 'Asia/Kuala_Lumpur'
-          )
+          and occurred_at >= ${startsAt}
+          and occurred_at < ${endsAt}
         group by target_id, path, destination
         order by clicks desc, target_id
         limit 20
@@ -220,12 +231,8 @@ export default defineEventHandler(async (event) => {
         where system_id = ${systemId}
           and (${systemId} <> 'lms-owner' or source = 'lms-user')
           and event_type = 'page_view'
-          and occurred_at >= (
-            (
-              (now() at time zone 'Asia/Kuala_Lumpur')::date
-              - ${rangeOffset} * interval '1 day'
-            )::timestamp at time zone 'Asia/Kuala_Lumpur'
-          )
+          and occurred_at >= ${startsAt}
+          and occurred_at < ${endsAt}
         group by device_type
         order by events desc
       `,
@@ -238,12 +245,8 @@ export default defineEventHandler(async (event) => {
         where system_id = ${systemId}
           and (${systemId} <> 'lms-owner' or source = 'lms-user')
           and event_type = 'page_view'
-          and occurred_at >= (
-            (
-              (now() at time zone 'Asia/Kuala_Lumpur')::date
-              - ${rangeOffset} * interval '1 day'
-            )::timestamp at time zone 'Asia/Kuala_Lumpur'
-          )
+          and occurred_at >= ${startsAt}
+          and occurred_at < ${endsAt}
         group by source
         order by events desc
         limit 20
@@ -265,12 +268,8 @@ export default defineEventHandler(async (event) => {
         from management.traffic_events
         where system_id = ${systemId}
           and (${systemId} <> 'lms-owner' or source = 'lms-user')
-          and occurred_at >= (
-            (
-              (now() at time zone 'Asia/Kuala_Lumpur')::date
-              - ${rangeOffset} * interval '1 day'
-            )::timestamp at time zone 'Asia/Kuala_Lumpur'
-          )
+          and occurred_at >= ${startsAt}
+          and occurred_at < ${endsAt}
         order by occurred_at desc
         limit 100
       `,
@@ -281,12 +280,8 @@ export default defineEventHandler(async (event) => {
           where system_id = ${systemId}
             and (${systemId} <> 'lms-owner' or source = 'lms-user')
             and session_hash is not null
-            and occurred_at >= (
-              (
-                (now() at time zone 'Asia/Kuala_Lumpur')::date
-                - ${rangeOffset} * interval '1 day'
-              )::timestamp at time zone 'Asia/Kuala_Lumpur'
-            )
+            and occurred_at >= ${startsAt}
+          and occurred_at < ${endsAt}
           group by session_hash
           order by last_event_at desc
           limit 20
@@ -307,10 +302,14 @@ export default defineEventHandler(async (event) => {
           on traffic.system_id = ${systemId}
           and traffic.session_hash = recent_sessions.session_hash
           and (${systemId} <> 'lms-owner' or traffic.source = 'lms-user')
+          -- A tab left open keeps its session for days; only show the steps inside this period.
+          and traffic.occurred_at >= ${startsAt}
+          and traffic.occurred_at < ${endsAt}
         order by recent_sessions.last_event_at desc, traffic.occurred_at
         limit 300
       `,
-    ]));
+      ]);
+    });
 
   const summary = summaryRows[0] ?? {
     page_views: 0,
@@ -323,6 +322,11 @@ export default defineEventHandler(async (event) => {
     last_event_at: null,
   };
   const visitorTotal = Number(summary.new_visitors) + Number(summary.returning_visitors);
+  const previous = {
+    pageViews: Number(previousRows[0]?.page_views ?? 0),
+    uniqueVisitors: Number(previousRows[0]?.unique_visitors ?? 0),
+    sessions: Number(previousRows[0]?.sessions ?? 0),
+  };
   const journeys = new Map<string, {
     id: string;
     visitor: string;
@@ -360,7 +364,7 @@ export default defineEventHandler(async (event) => {
 
   return {
     system: { id: systemId, name: systemNames[systemId] },
-    rangeDays,
+    range,
     generatedAt: new Date().toISOString(),
     summary: {
       pageViews: Number(summary.page_views),
@@ -375,8 +379,15 @@ export default defineEventHandler(async (event) => {
       averageSessionSeconds: Number(summary.average_session_seconds),
       lastEventAt: summary.last_event_at,
     },
-    daily: dailyRows.map((row) => ({
-      date: row.day,
+    previous,
+    change: {
+      pageViews: percentChange(Number(summary.page_views), previous.pageViews),
+      uniqueVisitors: percentChange(Number(summary.unique_visitors), previous.uniqueVisitors),
+      sessions: percentChange(Number(summary.sessions), previous.sessions),
+    },
+    buckets: bucketRows.map((row) => ({
+      start: row.bucket,
+      future: Boolean(row.future),
       pageViews: Number(row.page_views),
       uniqueVisitors: Number(row.unique_visitors),
       sessions: Number(row.sessions),
