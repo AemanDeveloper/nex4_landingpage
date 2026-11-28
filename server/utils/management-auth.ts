@@ -1,4 +1,4 @@
-import { createHmac, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { H3Event } from "h3";
 import type { ManagementUser } from "./database";
 
@@ -79,14 +79,20 @@ export function clearManagementSession(event: H3Event) {
   });
 }
 
-export async function hasValidManagementSession(event: H3Event) {
+export type ManagementSession = {
+  userId: string;
+  username: string;
+};
+
+// Returns the signed-in user from the session cookie, or null if there is no valid session.
+export function getManagementSession(event: H3Event): ManagementSession | null {
   const sessionSecret = getSessionSecret(event);
   const token = getCookie(event, sessionCookieName);
 
-  if (!token || !sessionSecret) return false;
+  if (!token || !sessionSecret) return null;
 
   const separatorIndex = token.lastIndexOf(".");
-  if (separatorIndex < 1) return false;
+  if (separatorIndex < 1) return null;
 
   const payload = token.slice(0, separatorIndex);
   const suppliedSignature = token.slice(separatorIndex + 1);
@@ -96,7 +102,7 @@ export async function hasValidManagementSession(event: H3Event) {
     const supplied = Buffer.from(suppliedSignature, "base64url");
     const expected = Buffer.from(expectedSignature, "base64url");
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-      return false;
+      return null;
     }
 
     const session = JSON.parse(Buffer.from(payload, "base64url").toString()) as {
@@ -111,11 +117,22 @@ export async function hasValidManagementSession(event: H3Event) {
       typeof session.exp !== "number" ||
       session.exp <= Math.floor(Date.now() / 1000)
     ) {
-      return false;
+      return null;
     }
 
-    return true;
+    return { userId: session.sub, username: session.username };
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function hasValidManagementSession(event: H3Event) {
+  return getManagementSession(event) !== null;
+}
+
+// Same format the create-user script writes: "$scrypt$" + salt + "$" + 64-byte key in hex.
+export function hashManagementPassword(password: string) {
+  const salt = randomBytes(16).toString("hex");
+  const key = scryptSync(password, salt, 64).toString("hex");
+  return ["", "scrypt", salt, key].join("$");
 }

@@ -292,6 +292,8 @@ useSeoMeta({
       </p>
 
       <ManagementTrafficAnalytics />
+
+      <ManagementTeamAccess />
     </main>
   </div>
 </template>
