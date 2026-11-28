@@ -100,7 +100,7 @@ onBeforeUnmount(() => {
               <span class="project-number">{{ String(index + 1).padStart(2, "0") }}</span>
               <div class="project-category">
                 {{ project.category }}
-                <span v-if="project.tone === 'new'" class="new-badge">New</span>
+                <span v-if="project.isNew" class="new-badge">New</span>
               </div>
               <h3>{{ project.title }}</h3>
               <p>{{ project.description }}</p>

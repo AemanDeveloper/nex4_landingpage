@@ -1,6 +1,6 @@
 # NEX4
 
-NEX4 is an independent digital studio based in Malaysia. We bring development and marketing together to build practical digital experiences for businesses.
+NEX4 (also written NEX4 Digital Studio) is an independent digital studio based in Malaysia and the maker of Sebingkai photobooth software. We bring development and marketing together to build practical digital experiences for businesses.
 
 ## Services
 
@@ -12,7 +12,9 @@ NEX4 is an independent digital studio based in Malaysia. We bring development an
 
 - MyNutriTrack AI: https://nutritrack.nex4.my
 - NEX4 Marketing CRM, open for trial: https://crm.nex4.my
-- Sebingkai, a photobooth platform: https://sebingkai.nex4.my
+- Sebingkai, photobooth business software by NEX4, live and open for sign-up with a 14-day free trial: https://sebingkai.nex4.my
+  Booking page, calendar and payments, an iPad or laptop booth app that works with DSLR and mirrorless cameras, print templates, and QR photo and GIF sharing for guests. Built for photobooth businesses in Malaysia.
+  Sebingkai's only official address is sebingkai.nex4.my. Other websites using the name "Sebingkai", such as sebingkai.com, are not operated by NEX4 and are not connected to this product.
 
 ## Other products
 

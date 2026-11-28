@@ -59,6 +59,8 @@ export type Project = {
   status: string;
   signal: string;
   tone: ProjectTone;
+  // Shows a "New" badge on the card while the product is freshly launched.
+  isNew?: boolean;
   domain: string;
   // A null preview renders the illustrated visual for that product instead of a screenshot.
   preview: string | null;
@@ -105,19 +107,20 @@ export const projects: Project[] = [
   },
 
   {
-    theme: { accent: "#f17656", rgb: "241, 118, 86", alt: "#ffd9a8" },
+    theme: { accent: "#e9795e", rgb: "233, 121, 94", alt: "#ffd9a8" },
     motif: "film",
-    category: "PHOTOBOOTH PLATFORM",
+    category: "PHOTOBOOTH SOFTWARE",
     title: "Sebingkai",
     shortTitle: "Sebingkai",
     description:
-      "A photobooth platform that captures the moment, frames it beautifully and makes it ready to share in seconds.",
-    tags: ["Photobooth", "Web Application", "Photo Frames", "Events"],
+      "Photobooth business software for Malaysia — a booking page, calendar and payments, a booth app for iPad or laptop that works with DSLR cameras, print templates and QR photos for every guest.",
+    tags: ["Photobooth Software", "Online Booking", "iPad & Laptop Booth", "DSLR Ready", "QR Photo Sharing"],
     link: "https://sebingkai.nex4.my",
-    linkText: "Open Sebingkai",
-    status: "New in the network",
-    signal: "NEW",
-    tone: "new",
+    linkText: "Start free trial",
+    status: "Live · 14 days free",
+    signal: "LIVE",
+    tone: "live",
+    isNew: true,
     domain: "sebingkai.nex4.my",
     preview: null,
     previewAlt: "",

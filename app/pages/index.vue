@@ -13,7 +13,10 @@ import HomeFooter from "~/components/home/HomeFooter.vue";
 const siteUrl = "https://nex4.my";
 const siteTitle = "NEX4 — Digital Products, Development & Marketing";
 const siteDescription =
-  "NEX4 is a Malaysia-based digital studio building websites, mobile applications, AI-powered products and practical marketing experiences.";
+  "NEX4 is a Malaysian digital studio behind Sebingkai photobooth software, building websites, mobile apps, AI products and digital marketing.";
+// Sebingkai lives on its own subdomain. Naming that exact address everywhere keeps search engines
+// from mixing it up with unrelated sites that use the same word.
+const sebingkaiUrl = "https://sebingkai.nex4.my";
 
 usePointerSpotlight();
 
@@ -103,8 +106,10 @@ useHead({
         "@type": "Organization",
         "@id": `${siteUrl}/#organization`,
         name: "NEX4",
+        alternateName: ["NEX4 Digital Studio", "Nex4 Digital Studio"],
         url: siteUrl,
         logo: `${siteUrl}/images/nex4-icon.png`,
+        brand: [{ "@type": "Brand", name: "Sebingkai", url: sebingkaiUrl }],
         email: "nex4digitalstudio@gmail.com",
         description: siteDescription,
         areaServed: "Malaysia",
@@ -118,6 +123,26 @@ useHead({
             "Digital Marketing",
           ].map((name) => ({ "@type": "Offer", itemOffered: { "@type": "Service", name } })),
         },
+      }),
+    },
+    {
+      type: "application/ld+json",
+      innerHTML: JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "@id": `${sebingkaiUrl}/#software`,
+        name: "Sebingkai",
+        alternateName: "Sebingkai photobooth software",
+        url: sebingkaiUrl,
+        applicationCategory: "BusinessApplication",
+        applicationSubCategory: "Photobooth business software",
+        operatingSystem: "Web browser, iPadOS, Windows, macOS",
+        description:
+          "Photobooth business software for Malaysia: an online booking page, calendar and payments, a booth app for iPad or laptop that works with DSLR and mirrorless cameras, print templates, and QR photo and GIF sharing for guests.",
+        areaServed: "Malaysia",
+        inLanguage: "en-MY",
+        publisher: { "@id": `${siteUrl}/#organization` },
+        creator: { "@id": `${siteUrl}/#organization` },
       }),
     },
     {
