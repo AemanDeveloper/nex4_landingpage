@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { projects } from "~/data/home";
+import { company, projects } from "~/data/home";
 </script>
 
 <template>
@@ -66,7 +66,7 @@ import { projects } from "~/data/home";
 
       <div class="footer-bottom">
         <span>
-          © {{ new Date().getFullYear() }} NEX4. All rights reserved.
+          © {{ new Date().getFullYear() }} {{ company.name }} ({{ company.ssmNumber }}). All rights reserved.
         </span>
 
         <div>

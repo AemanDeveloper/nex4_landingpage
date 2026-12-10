@@ -9,6 +9,7 @@ import AboutSection from "~/components/home/AboutSection.vue";
 import TeamSection from "~/components/home/TeamSection.vue";
 import ContactSection from "~/components/home/ContactSection.vue";
 import HomeFooter from "~/components/home/HomeFooter.vue";
+import { company } from "~/data/home";
 
 const siteUrl = "https://nex4.my";
 const siteTitle = "NEX4 — Digital Products, Development & Marketing";
@@ -107,6 +108,13 @@ useHead({
         "@id": `${siteUrl}/#organization`,
         name: "NEX4",
         alternateName: ["NEX4 Digital Studio", "Nex4 Digital Studio"],
+        // Malaysian business registration number (SSM).
+        identifier: {
+          "@type": "PropertyValue",
+          propertyID: "SSM",
+          name: "Suruhanjaya Syarikat Malaysia registration number",
+          value: company.ssmNumber,
+        },
         url: siteUrl,
         logo: `${siteUrl}/images/nex4-icon.png`,
         brand: [{ "@type": "Brand", name: "Sebingkai", url: sebingkaiUrl }],

@@ -1,3 +1,9 @@
+// Business registration with Suruhanjaya Syarikat Malaysia (SSM).
+export const company = {
+  name: "NEX4",
+  ssmNumber: "003916348-M",
+};
+
 export const services = [
   {
     number: "01",
